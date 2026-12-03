@@ -6,7 +6,7 @@
   fetchgit,
   kernel,
   kmodigest,
-  qcacld2 ? null,
+  certFallback ? null,
   version ? "3f559de5f4ab26bc66a7fe925b83112fd6ccf9fe",
   hash ? "sha256-uEqZhEftOo0zfQxdrnUfMYMOmMEi32+fS85Id00pqSo=",
 }:
@@ -55,23 +55,24 @@ stdenv.mkDerivation {
   postInstall = ''
     for module in $out/lib/modules/${kernel.modDirVersion}/extra/*.ko; do
       if ! ${lib.getExe kmodigest} "$module"; then
-        ${lib.optionalString (qcacld2 != null) ''
-          echo "kmodigest failed for $module; falling back to the qcacld2 certificate" >&2
+        ${lib.optionalString (certFallback != null) ''
+          echo "kmodigest failed for $module; falling back to the certificate from ${certFallback}" >&2
         ''}
-        ${lib.optionalString (qcacld2 == null) ''
-          echo "kmodigest failed for $module and qcacld2 is disabled" >&2
+        ${lib.optionalString (certFallback == null) ''
+          echo "kmodigest failed for $module and no certificate fallback is available" >&2
           exit 1
         ''}
       fi
       if [ ! -e "$module.cer" ]; then
-        ${lib.optionalString (qcacld2 != null) ''
+        ${lib.optionalString (certFallback != null) ''
           # kmodigest did not create a certificate for this module (it is
-          # unsigned); reuse the certificate from the qcacld2 module, which
-          # was signed with the same kernel key.
-          cp ${qcacld2}/lib/modules/${kernel.modDirVersion}/extra/qcacld2.ko.cer "$module.cer"
+          # unsigned); reuse one from another module built against the same
+          # kernel key.
+          set -- ${certFallback}/lib/modules/${kernel.modDirVersion}/extra/*.cer
+          cp "$1" "$module.cer"
         ''}
-        ${lib.optionalString (qcacld2 == null) ''
-          echo "kmodigest did not create $module.cer and qcacld2 is disabled" >&2
+        ${lib.optionalString (certFallback == null) ''
+          echo "kmodigest did not create $module.cer and no certificate fallback is available" >&2
           exit 1
         ''}
       fi

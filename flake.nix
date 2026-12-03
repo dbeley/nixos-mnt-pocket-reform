@@ -36,7 +36,7 @@
         };
         mnt-sc = pkgs.callPackage ./packages/mnt-sc.nix {
           kernel = pkgs.linuxPackages_latest.kernel;
-          inherit qcacld2;
+          certFallback = qcacld2;
         };
       });
 

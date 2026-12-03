@@ -11,9 +11,10 @@ This flake provides a NixOS module that adds:
   7.3 DRM panel API;
 - the `mnt_sc` system-controller driver (battery, backlight, GPIOs,
   power-off) speaking the RP2040's s-expression protocol;
-- the `qcacld2` out-of-tree Wi-Fi driver and firmware for the QCA9377 SDIO
-  module, built from the upstream `binary-deb` branch (including its Linux
-  7.3 `cfg80211` fix);
+- Wi-Fi for the QCA9377 SDIO module: the in-tree `ath10k_sdio` driver on
+  Linux ≥ 7.3, with the `qcacld2` out-of-tree vendor driver (upstream
+  `binary-deb` branch, including its Linux 7.3 `cfg80211` fix) kept as a
+  fallback for older kernels;
 - the tlv320aic3100 codec mixer initialisation without which the speaker and
   the headphone jack stay silent;
 - HDMI audio: the AUD2HTX → HDMI PAI → HDMI TX path wired in the device tree,
@@ -72,7 +73,8 @@ All options live under `hardware.mnt-pocket-reform`:
 | `kernelPackages` | wrapped `pkgs.linuxPackages_latest` | Kernel used by the system; the default injects the MNT DTB |
 | `panel.enable` | `true` | Build and load the panel driver |
 | `systemController.enable` | `true` | Build and load `mnt_sc` |
-| `wifi.enable` | `true` | Build `qcacld2`, install its firmware and blacklist `ath10k_sdio` |
+| `wifi.enable` | `true` | Enable Wi-Fi support for the QCA9377 SDIO module |
+| `wifi.driver` | `"ath10k"` on Linux ≥ 7.3, `"qcacld2"` below | `ath10k` uses the in-tree `ath10k_sdio`; `qcacld2` builds the vendor driver, installs its firmware and blacklists `ath10k_sdio` |
 | `audio.enable` | `true` | Initialise the tlv320aic3100 mixer at boot (speaker and headphone jack) |
 | `keyboardBacklight.enable` | `false` | Set the keyboard RGB backlight colour from userspace (requires `color`) |
 | `keyboardBacklight.firmware` | `"auto"` | Keyboard firmware: `auto` detect, `stock` (original), or `qmk` |
@@ -205,13 +207,17 @@ The missing MNT pieces are provided out-of-tree:
 - `mnt_sc` (`system-controller/` in `reform-tools`, using the 7.3
   `power_supply_config.fwnode` API),
 - `qcacld2` (upstream `binary-deb` already carries the Linux 7.3
-  `cfg80211` cookie fix; no local patch is needed).
+  `cfg80211` cookie fix; no local patch is needed) — only when
+  `wifi.driver = "qcacld2"`, i.e. on kernels below 7.3. From Linux 7.3 the
+  in-tree `ath10k_sdio` drives the QCA9377 and nothing is built out-of-tree.
 
 All enabled modules are signed with `kmodigest`, as required by the NixOS 26.11
-kernel-modules certificate aggregation. `mnt_sc` falls back to the `qcacld2`
-certificate when `kmodigest` does not create one; if `wifi.enable = false`,
-that fallback is unavailable and the build fails instead of silently
-installing an unsigned module.
+kernel-modules certificate aggregation. `mnt_sc` reuses the certificate of
+another module built against the same kernel key when `kmodigest` does not
+create one: the `qcacld2` certificate while the vendor driver is in use, the
+panel driver's certificate otherwise. Since the panel driver is enabled by
+default, the fallback is always available; disable it and the build fails
+instead of silently installing an unsigned module.
 
 ## System controller
 
@@ -246,7 +252,9 @@ plus a suspend notifier that powers down the auxiliary rails with
 - Do not write to `/dev/mmcblk2boot0` (the U-Boot boot partition) unless you
   have a backup and a recovery method.
 - The nixpkgs kernel is cached, but the enabled out-of-tree modules are not;
-  the first build takes roughly 15–30 minutes on the Pocket.
+  with the default `ath10k` driver only the panel and `mnt_sc` modules are
+  built (a few minutes on the Pocket). Building `qcacld2` as well adds
+  roughly 15–30 minutes.
 - The kernel-out wrapper only exposes the MNT DTB in `dtbs`; the extlinux
   builder only needs that DTB for this machine.
 - `nix flake check` builds the DTB and firmware packages; `nix develop` provides

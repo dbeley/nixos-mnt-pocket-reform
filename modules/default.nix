@@ -65,6 +65,10 @@ let
     inherit kernel;
   };
 
+  # The out-of-tree vendor driver is only needed below Linux 7.3, where the
+  # in-tree `ath10k_sdio` cannot drive the QCA9377 yet.
+  vendorWifi = cfg.wifi.enable && cfg.wifi.driver == "qcacld2";
+
   # The Pocket Reform's system controller (RP2040) speaks the s-expression
   # protocol implemented by `mnt_sc`, not the binary "LPC" protocol of the
   # original Reform. `reform2_lpc` binds to the same SPI device and then
@@ -72,9 +76,11 @@ let
   # 6% (the driver clamps 0) and a bogus charging state.
   mntSc = pkgs.callPackage ../packages/mnt-sc.nix {
     inherit kernel;
-    # `mnt_sc` reuses the qcacld2 certificate when kmodigest does not
-    # produce one. Pass null when the Wi-Fi driver is disabled.
-    qcacld2 = if cfg.wifi.enable then qcacld2 else null;
+    # `mnt_sc` reuses another module's certificate when kmodigest does not
+    # produce one. Prefer the vendor driver's module while it exists so the
+    # fallback stays identical to the historical behaviour, and fall back to
+    # the panel driver once qcacld2 is gone.
+    certFallback = if vendorWifi then qcacld2 else panel;
   };
 
   qcacld2Firmware = pkgs.callPackage ../packages/qcacld2-firmware.nix { };
@@ -115,7 +121,24 @@ in
     wifi.enable = lib.mkOption {
       type = lib.types.bool;
       default = true;
-      description = "Enable the `qcacld2` Wi-Fi driver and firmware.";
+      description = "Enable Wi-Fi support for the QCA9377 SDIO module.";
+    };
+
+    wifi.driver = lib.mkOption {
+      type = lib.types.enum [
+        "ath10k"
+        "qcacld2"
+      ];
+      default = if lib.versionAtLeast kernel.version "7.3" then "ath10k" else "qcacld2";
+      defaultText = lib.literalMD "`\"ath10k\"` on kernels ≥ 7.3, `\"qcacld2\"` below";
+      description = ''
+        Which driver drives the QCA9377 SDIO Wi-Fi module.
+
+        `ath10k` is the in-tree `ath10k_sdio` driver; it only works with this
+        chip from Linux 7.3 on. `qcacld2` is MNT's out-of-tree vendor driver,
+        which has to be rebuilt against every kernel and is kept only for
+        older kernels.
+      '';
     };
 
     debug = lib.mkEnableOption "verbose kernel logging and `no_console_suspend` for bring-up";
@@ -247,6 +270,15 @@ in
         assertion = pkgs.stdenv.hostPlatform.isAarch64;
         message = "hardware.mnt-pocket-reform currently supports aarch64-linux only.";
       }
+      {
+        assertion =
+          !(cfg.wifi.enable && cfg.wifi.driver == "ath10k") || lib.versionAtLeast kernel.version "7.3";
+        message = ''
+          hardware.mnt-pocket-reform: `ath10k_sdio` cannot drive the QCA9377
+          before Linux 7.3. Set `hardware.mnt-pocket-reform.wifi.driver =
+          "qcacld2"` or select a newer kernel.
+        '';
+      }
     ];
 
     boot = {
@@ -260,14 +292,18 @@ in
       extraModulePackages =
         lib.optional cfg.panel.enable panel
         ++ lib.optional cfg.systemController.enable mntSc
-        ++ lib.optional cfg.wifi.enable qcacld2;
+        ++ lib.optional vendorWifi qcacld2;
 
       kernelModules =
         lib.optional cfg.panel.enable "panel-mnt-pocket-reform"
         ++ lib.optional cfg.systemController.enable "mnt_sc"
-        ++ lib.optional cfg.wifi.enable "qcacld2";
+        ++ lib.optional vendorWifi "qcacld2";
 
-      blacklistedKernelModules = lib.optional cfg.wifi.enable "ath10k_sdio";
+      # `ath10k_sdio` autoloads from the SDIO modalias (`sdio:c*v0271d0701*`)
+      # once it is no longer blacklisted, so it needs no `kernelModules`
+      # entry. Only block it while the vendor driver owns the chip: below
+      # Linux 7.3 it binds and then fails to bring the interface up.
+      blacklistedKernelModules = lib.optional vendorWifi "ath10k_sdio";
 
       kernelParams = [
         "console=tty1"
@@ -403,7 +439,11 @@ in
 
     hardware = {
       deviceTree.name = lib.mkDefault "freescale/imx8mp-mnt-pocket-reform.dtb";
-      firmware = lib.mkIf cfg.wifi.enable [ qcacld2Firmware ];
+      # `ath10k_sdio` firmware ships with `linux-firmware`
+      # (`ath10k/QCA9377/hw1.0/firmware-sdio-5.bin` + `board-2.bin`), pulled
+      # in by `enableRedistributableFirmware`. The vendor blobs are only
+      # needed while qcacld2 is still in use.
+      firmware = lib.optional vendorWifi qcacld2Firmware;
       enableRedistributableFirmware = lib.mkDefault true;
       graphics.enable = lib.mkDefault true;
     };
