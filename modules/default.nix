@@ -9,10 +9,10 @@
 let
   cfg = config.hardware.mnt-pocket-reform;
 
-  # The nixpkgs kernel is already built and cached for aarch64. The MNT
-  # 6.19.6 kernel config builds ~7500 modules and takes many hours on the
-  # 4-core i.MX8MP, so we use the nixpkgs kernel and provide the missing
-  # MNT pieces (DTB, panel driver, system controller, Wi-Fi) out-of-tree.
+  # The nixpkgs kernel is already built and cached for aarch64. MNT's kernel
+  # config builds ~7500 modules and takes many hours on the 4-core i.MX8MP, so
+  # we use `linuxPackages_latest` and provide the missing MNT pieces (DTB,
+  # panel driver, system controller, Wi-Fi) out-of-tree.
   baseKernelPackages = pkgs.linuxPackages_latest;
   baseKernel = baseKernelPackages.kernel;
 
